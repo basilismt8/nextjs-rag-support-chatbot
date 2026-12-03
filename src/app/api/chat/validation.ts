@@ -75,7 +75,8 @@ export async function readJsonBody(request: Request): Promise<
   }
 }
 
-export function validateChatRequest(body: unknown): ValidationResult {  if (!body || typeof body !== "object" || Array.isArray(body)) {
+export function validateChatRequest(body: unknown): ValidationResult {  
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
     return fail("INVALID_BODY", "Request body must be a JSON object.");
   }
 
