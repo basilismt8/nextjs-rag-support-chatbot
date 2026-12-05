@@ -1,11 +1,11 @@
 import type {
-  ChatErrorCode,
   ChatResponseDto,
   SourceCitation,
   SupportedLocale,
   SupportCategory,
 } from "@/types/chat";
 import type { ChatHandler, ChatTurnInput } from "@/types/chat-ui";
+import { ChatApiError } from "./errors";
 
 /**
  * UI-only mock of the `POST /api/chat` backend.
@@ -14,30 +14,11 @@ import type { ChatHandler, ChatTurnInput } from "@/types/chat-ui";
  * error shapes defined in `src/types/chat.ts` so the whole UI can be exercised
  * without a live database or AI provider.
  *
- * TODO: Wire to POST /api/chat — replace `createMockChatHandler` in
- * `src/app/page.tsx` with `createChatApiHandler()` (or a thin fetch wrapper
- * around `/api/chat`) once the UI is approved. Nothing else in the UI needs to
- * change, because every component depends on the `ChatHandler` interface.
+ * TODO: Wire to POST /api/chat -- `createChatClient()` in `./chat-client.ts`
+ * defaults to the HTTP client; flip its `TRANSPORT` constant to `"mock"` for
+ * offline UI work. No component changes are needed either way, because every
+ * component depends only on the `ChatHandler` interface.
  */
-
-export class MockChatError extends Error {
-  readonly code: ChatErrorCode | "NETWORK_ERROR";
-  readonly status: number;
-  readonly locale: SupportedLocale;
-
-  constructor(
-    code: ChatErrorCode | "NETWORK_ERROR",
-    message: string,
-    status: number,
-    locale: SupportedLocale
-  ) {
-    super(message);
-    this.name = "MockChatError";
-    this.code = code;
-    this.status = status;
-    this.locale = locale;
-  }
-}
 
 interface MockPolicy {
   slug: string;
@@ -193,7 +174,7 @@ export interface MockChatHandlerOptions {
   failureRate?: number;
 }
 
-export function createMockChatHandler(
+export function createMockChatClient(
   options: MockChatHandlerOptions = {}
 ): ChatHandler {
   const { latencyMs = 700, failureRate = 0.05 } = options;
@@ -247,12 +228,12 @@ function maybeFail(
   input: ChatTurnInput,
   locale: SupportedLocale,
   failureRate: number
-): MockChatError | null {
+): ChatApiError | null {
   const query = normalize(input.message);
 
   // Deterministic triggers so every error state is easy to preview.
   if (query.includes("offline") || query.includes("δικτυο")) {
-    return new MockChatError(
+    return new ChatApiError(
       "NETWORK_ERROR",
       "Failed to fetch",
       0,
@@ -260,7 +241,7 @@ function maybeFail(
     );
   }
   if (query.includes("503") || query.includes("error")) {
-    return new MockChatError(
+    return new ChatApiError(
       "AI_SERVICE_UNAVAILABLE",
       "The AI service is temporarily unavailable.",
       503,
@@ -268,7 +249,7 @@ function maybeFail(
     );
   }
   if (Math.random() < failureRate) {
-    return new MockChatError(
+    return new ChatApiError(
       "DATABASE_UNAVAILABLE",
       "The support database is temporarily unavailable.",
       503,

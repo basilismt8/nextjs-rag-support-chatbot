@@ -1,3 +1,8 @@
+import {
+  SUPPORT_CATEGORIES,
+  isSupportCategory,
+  type SupportCategory,
+} from "@/types/chat";
 import { MAX_MESSAGE_LENGTH } from "@/types/chat-ui";
 
 export type MessageValidation =
@@ -13,7 +18,7 @@ export function validateOutgoingMessage(raw: string): MessageValidation {
   if (!value) {
     return { ok: false, reason: "empty" };
   }
-  if ([...value].length > MAX_MESSAGE_LENGTH) {
+  if (countCodePoints(value) > MAX_MESSAGE_LENGTH) {
     return { ok: false, reason: "too-long" };
   }
   return { ok: true, value };
@@ -44,4 +49,22 @@ export function createMessageId(): string {
     return crypto.randomUUID();
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Resolves a citation's category to its localized name, falling back to the raw value. */
+export function resolveCategoryLabel(
+  category: string,
+  names: Record<SupportCategory, string>
+): string {
+  return isSupportCategory(category) ? names[category] : category;
+}
+
+/** All category chips in display order, each with its localized label. */
+export function getCategoryOptions(
+  names: Record<SupportCategory, string>
+): { value: SupportCategory; label: string }[] {
+  return SUPPORT_CATEGORIES.map((value) => ({
+    value,
+    label: names[value],
+  }));
 }

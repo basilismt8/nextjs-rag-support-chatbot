@@ -1,70 +1,50 @@
-import {
-  isSupportedLocale,
-  type ChatErrorCode,
-  type ChatErrorResponseDto,
-  type ChatRequestDto,
-  type ChatResponseDto,
-  type SupportedLocale,
+import { isSupportedLocale } from "@/types/chat";
+import type {
+  ChatErrorResponseDto,
+  ChatRequestDto,
+  ChatResponseDto,
+  SupportedLocale,
 } from "@/types/chat";
 import type { ChatHandler, ChatTurnInput } from "@/types/chat-ui";
+import { ChatApiError, isChatErrorCode } from "./errors";
+import { createMockChatClient } from "./chat-mock-client";
 
 const CHAT_ENDPOINT = "/api/chat";
 
-const ERROR_CODES: readonly ChatErrorCode[] = [
-  "INVALID_JSON",
-  "INVALID_BODY",
-  "INVALID_MESSAGE",
-  "MESSAGE_TOO_LONG",
-  "INVALID_CATEGORY",
-  "INVALID_LIMIT",
-  "INVALID_LOCALE",
-  "CONFIGURATION_ERROR",
-  "DATABASE_UNAVAILABLE",
-  "AI_SERVICE_UNAVAILABLE",
-  "AI_SERVICE_UNAUTHORIZED",
-  "INTERNAL_ERROR",
-];
+/**
+ * The single transport switch in the frontend.
+ *
+ * TODO: Wire to POST /api/chat — the HTTP client is implemented and is the
+ * default. `"mock"` remains available for offline UI work (no database or AI
+ * provider) and needs no component changes to toggle.
+ */
+const TRANSPORT: ChatTransport = "live";
 
-export function isChatErrorCode(value: unknown): value is ChatErrorCode {
-  return (
-    typeof value === "string" &&
-    (ERROR_CODES as readonly string[]).includes(value)
-  );
-}
+export type ChatTransport = "live" | "mock";
 
-/** Thrown by `createChatApiHandler` for both transport and HTTP failures. */
-export class ChatApiError extends Error {
-  readonly code: ChatErrorCode | "NETWORK_ERROR";
-  readonly status: number;
-  readonly locale: SupportedLocale;
-
-  constructor(
-    code: ChatErrorCode | "NETWORK_ERROR",
-    message: string,
-    status: number,
-    locale: SupportedLocale
-  ) {
-    super(message);
-    this.name = "ChatApiError";
-    this.code = code;
-    this.status = status;
-    this.locale = locale;
-  }
-}
-
-export interface ChatApiHandlerOptions {
+export interface ChatClientOptions {
   /** Defaults to `/api/chat`. */
   endpoint?: string;
   /** Injectable for tests; defaults to the global `fetch`. */
   fetchImpl?: typeof fetch;
+  /** Defaults to the module-level `TRANSPORT`. */
+  transport?: ChatTransport;
 }
 
 /**
- * Talks to `POST /api/chat` and adapts its responses to the `ChatHandler`
- * contract the UI depends on.
+ * Creates the handler the UI calls and picks the transport. Every component
+ * depends only on the returned `ChatHandler` contract.
  */
-export function createChatApiHandler(
-  options: ChatApiHandlerOptions = {}
+export function createChatClient(options: ChatClientOptions = {}): ChatHandler {
+  const { transport = TRANSPORT, ...transportOptions } = options;
+  return transport === "mock"
+    ? createMockChatClient()
+    : createHttpChatClient(transportOptions);
+}
+
+/** Talks to `POST /api/chat` and adapts its responses to `ChatHandler`. */
+export function createHttpChatClient(
+  options: Omit<ChatClientOptions, "transport"> = {}
 ): ChatHandler {
   const { endpoint = CHAT_ENDPOINT, fetchImpl = fetch } = options;
 
@@ -193,7 +173,9 @@ function toResponseDto(
   };
 }
 
-function isSourceCitation(value: unknown): value is ChatResponseDto["sources"][number] {
+function isSourceCitation(
+  value: unknown
+): value is ChatResponseDto["sources"][number] {
   if (!value || typeof value !== "object") {
     return false;
   }
@@ -215,7 +197,7 @@ function isErrorResponse(value: unknown): value is ChatErrorResponseDto {
   return typeof body.error === "string" && typeof body.code === "string";
 }
 
-function codeForStatus(status: number): ChatErrorCode {
+function codeForStatus(status: number): ChatApiError["code"] {
   if (status === 400 || status === 413) return "INVALID_BODY";
   if (status === 401 || status === 403) return "AI_SERVICE_UNAUTHORIZED";
   if (status === 503) return "AI_SERVICE_UNAVAILABLE";

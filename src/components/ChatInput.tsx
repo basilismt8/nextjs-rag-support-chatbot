@@ -1,18 +1,18 @@
 "use client";
 
 import {
-  useEffect,
   useRef,
   useState,
   type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import {
+  WARN_THRESHOLD,
+  useAutoResizeTextarea,
+} from "@/hooks/useAutoResizeTextarea";
 import { countCodePoints, validateOutgoingMessage } from "@/lib/chat-utils";
 import { MAX_MESSAGE_LENGTH } from "@/types/chat-ui";
-
-const MAX_TEXTAREA_HEIGHT_PX = 160;
-const WARN_THRESHOLD = 0.9;
 
 interface ChatInputProps {
   onSend: (text: string) => void;
@@ -60,17 +60,7 @@ export default function ChatInput({
   const isNearLimit = length >= MAX_MESSAGE_LENGTH * WARN_THRESHOLD;
   const canSend = validation.ok && !isLoading && !disabled;
 
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    // scrollHeight excludes borders, but the height we set is border-box.
-    const border = el.offsetHeight - el.clientHeight;
-    const contentHeight = el.scrollHeight + border;
-    el.style.height = `${Math.min(contentHeight, MAX_TEXTAREA_HEIGHT_PX)}px`;
-    el.style.overflowY =
-      contentHeight > MAX_TEXTAREA_HEIGHT_PX ? "auto" : "hidden";
-  }, [value]);
+  useAutoResizeTextarea(textareaRef, value);
 
   const submit = () => {
     if (!canSend) return;

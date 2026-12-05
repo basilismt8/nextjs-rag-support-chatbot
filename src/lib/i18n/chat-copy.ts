@@ -274,3 +274,10 @@ const COPY: Record<SupportedLocale, ChatCopy> = {
 export function getChatCopy(locale: SupportedLocale): ChatCopy {
   return COPY[locale];
 }
+
+/** Localized category names without pulling in the whole dictionary. */
+export function getCategoryNames(
+  locale: SupportedLocale
+): Record<SupportCategory, string> {
+  return CATEGORY_NAMES[locale];
+}

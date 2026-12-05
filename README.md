@@ -24,6 +24,9 @@ Built with **Next.js 16 (App Router)**, **React 19**, **TypeScript**,
   `payments` or `warranty`.
 - **Resilient UI** — typing indicator, cancellation, localized error banners
   with retry, auto-scroll and a fully responsive layout.
+- **Layered frontend** — presentation (`.tsx`) is split from state (`hooks/`),
+  pure helpers (`lib/`), dictionaries (`lib/i18n/`) and the API adapter
+  (`lib/api/`), so visuals, logic and transport can change independently.
 - **Hardened API** — strict body validation, bounded payloads, prompt-injection
   neutralisation, retries for transient AI failures and safe error shapes.
 
@@ -106,19 +109,31 @@ rag-chatbot/
 │  ├─ app/
 │  │  ├─ layout.tsx              # root layout, fonts, metadata
 │  │  ├─ globals.css             # Tailwind v4 entry + theme tokens
-│  │  ├─ page.tsx                # chat page: state, header, welcome state
+│  │  ├─ page.tsx                # thin composition root: hook -> components
 │  │  └─ api/chat/
 │  │     ├─ route.ts             # POST /api/chat handler + error boundary
 │  │     └─ validation.ts        # body parsing, field validation, error bodies
-│  ├─ components/
-│  │  ├─ ChatWindow.tsx          # thread, bubbles, typing indicator, error + retry
+│  ├─ components/                # presentational only: props in, JSX out
+│  │  ├─ ChatWindow.tsx          # thread list + auto-scroll + typing slot
+│  │  ├─ MessageBubble.tsx       # one turn: bubble, sources, error + retry
+│  │  ├─ TypingIndicator.tsx     # animated "support is typing" row
 │  │  ├─ ChatInput.tsx           # auto-expanding composer, limits, sending
-│  │  └─ SourceBadges.tsx        # policy citations (category + similarity)
-│  ├─ lib/
-│  │  ├─ chat-api-handler.ts     # fetch client for POST /api/chat
-│  │  ├─ mock-chat-handler.ts    # offline mock adapter (UI-only mode)
-│  │  ├─ chat-copy.ts            # el/en UI copy, categories, starter prompts
-│  │  └─ chat-utils.ts           # validation, code-point counting, formatting
+│  │  ├─ SourceBadges.tsx        # policy citations (category + similarity)
+│  │  ├─ WelcomeState.tsx        # empty-state copy + starter prompts
+│  │  ├─ SegmentedControl.tsx    # accessible radio group (language picker)
+│  │  └─ CategoryChip.tsx        # toggle chip for the category filter
+│  ├─ hooks/                     # state + orchestration (only stateful UI layer)
+│  │  ├─ useChatSession.ts       # conversation state, abort lifecycle, actions
+│  │  └─ useAutoResizeTextarea.ts# height cap + warning threshold helpers
+│  ├─ lib/                       # pure TypeScript: no React, no JSX
+│  │  ├─ api/                    # the API boundary
+│  │  │  ├─ chat-client.ts       # createChatClient(): the only transport switch
+│  │  │  ├─ chat-mock-client.ts  # offline simulation, reached via that switch
+│  │  │  └─ errors.ts            # ChatApiError + error-code guard (shared shape)
+│  │  ├─ i18n/
+│  │  │  └─ chat-copy.ts         # el/en UI copy, category names, starter prompts
+│  │  ├─ chat-utils.ts           # validation, code points, formatting, labels
+│  │  └─ chat-message-mappers.ts # DTO/error -> ChatUiMessage mapping
 │  ├─ services/
 │  │  ├─ rag.service.ts          # retrieval + prompt building + Gemini call
 │  │  ├─ embedding.service.ts    # embeddings + retryable AI error detection
@@ -138,6 +153,8 @@ rag-chatbot/
 
 ```text
 Browser (React)
+   │  page.tsx ──► useChatSession ──► chat-client.ts (the UI's only transport)
+   │                                    │  maps DTOs/errors via lib/chat-message-mappers
    │  POST /api/chat  { message, category?, locale? }
    ▼
 src/app/api/chat/route.ts ──► validation.ts
@@ -156,8 +173,9 @@ src/services/rag.service.ts
 ```
 
 The UI never talks to the database or Gemini directly: it only knows the
-`ChatHandler` interface, and `createChatApiHandler()` is the one place that
-performs the HTTP call.
+`ChatHandler` interface, and `createChatClient()` in `src/lib/api/chat-client.ts`
+is the one place that performs the HTTP call. Components receive ready-to-render
+props, so swapping the transport or the mock never reaches the `.tsx` layer.
 
 ---
 
@@ -257,21 +275,61 @@ documents. The customer question is additionally wrapped in a
 
 ## Frontend Structure
 
+The frontend is split into one-directional layers. A layer may only import from
+the layers below it — never sideways into a peer, and never upwards:
+
+```text
+src/app/page.tsx            composition root (no state, no transport)
+        │
+        ├──► src/hooks/     state + orchestration (useChatSession)
+        │           │
+        │           ├──► src/lib/api/       transport adapter + error shape
+        │           ├──► src/lib/           pure domain / UI helpers
+        │           ├──► src/lib/i18n/      localized dictionaries
+        │           └──► src/types/         DTOs + UI contracts
+        │
+        └──► src/components/  presentational only (props in, JSX out)
+                    │
+                    └──► src/lib/ + src/types/  (helpers + prop types)
+```
+
+| Layer | Rule |
+| ----- | ---- |
+| `src/app/page.tsx` | Wires `useChatSession()` to the components. Holds no `useState`, no `fetch`, no `AbortController`. |
+| `src/hooks/` | The only stateful layer. Owns conversation state, request lifecycle and side effects. |
+| `src/components/` | Presentational. Props in, JSX out — no transport, no dictionary lookups inside row renders. |
+| `src/lib/` | Pure TypeScript: zero React imports, zero JSX. Safe to unit-test and reuse. |
+| `src/lib/i18n/` | Localized copy and category names, keyed by `SupportedLocale`. |
+| `src/lib/api/` | The API boundary. The only place that knows `POST /api/chat` exists. |
+| `src/types/` | Contracts shared by every layer. Backend DTOs (`chat.ts`) stay separate from UI state (`chat-ui.ts`). |
+
 | File | Responsibility |
 | ---- | -------------- |
-| `src/app/page.tsx` | Owns conversation state: messages, pending flag, locale and category selection, retry/stop/new-chat actions. Renders the header, welcome state and composer. |
-| `src/components/ChatWindow.tsx` | Scrollable thread with distinct user/assistant bubbles, timestamps, smooth auto-scroll, typing indicator and inline error banners with Retry. |
-| `src/components/ChatInput.tsx` | Auto-expanding textarea: `Enter` sends, `Shift+Enter` adds a line, live character counter, code-point limit, disabled state while loading, Stop button. |
-| `src/components/SourceBadges.tsx` | Renders cited documents with a category badge, title and similarity percentage; renders nothing for an empty `sources` array. |
-| `src/lib/chat-api-handler.ts` | `createChatApiHandler()` — the `fetch` client for `POST /api/chat`. Sends only validated fields, sets `Accept-Language`, supports `AbortSignal`, and maps failures to a typed `ChatApiError`. |
-| `src/lib/mock-chat-handler.ts` | `createMockChatHandler()` — an offline adapter with simulated latency, answers, sources and error states for UI work without a backend. |
-| `src/lib/chat-copy.ts` | All Greek/English UI strings: labels, placeholders, category names, starter prompts, error titles and messages. |
+| `src/app/page.tsx` | Thin composition root: calls `useChatSession()` and wires the header, `SegmentedControl`, `CategoryChip`, `WelcomeState`, `ChatWindow` and `ChatInput` together. No state or transport here. |
+| `src/app/layout.tsx` | Root shell only: fonts, metadata, `<html>`/`<body>` flex structure. |
+| `src/hooks/useChatSession.ts` | Owns `messages`, `isPending`, `draft`, `uiLocale`, `localeSelection`, `category`, the `AbortController`/`pendingMessageRef` lifecycle, `document.documentElement.lang`, and the `handleSend` / `handleRetry` / `handleStop` / `handleNewChat` / `handlePrompt` actions. |
+| `src/hooks/useAutoResizeTextarea.ts` | `MAX_TEXTAREA_HEIGHT_PX`, `WARN_THRESHOLD` and the textarea auto-resize effect extracted from the composer. |
+| `src/components/ChatWindow.tsx` | Scrollable thread list: auto-scroll, renders `MessageBubble` per turn and `TypingIndicator` while pending. |
+| `src/components/MessageBubble.tsx` | One turn: user/assistant bubble, `SourceBadges`, timestamp, inline error banner with Retry. |
+| `src/components/TypingIndicator.tsx` | The animated "support is typing" row. |
+| `src/components/ChatInput.tsx` | Auto-expanding textarea: `Enter` sends, `Shift+Enter` adds a line, live character counter, code-point limit, loading/Stop state. |
+| `src/components/SourceBadges.tsx` | Purely presentational citations; renders nothing for an empty `sources` array. |
+| `src/components/WelcomeState.tsx` | Empty-state copy plus the starter-prompt buttons. |
+| `src/components/SegmentedControl.tsx`, `src/components/CategoryChip.tsx` | Reusable presentational controls used by the header. |
+| `src/lib/api/chat-client.ts` | `createChatClient()` — the single transport switch: the `fetch` client for `POST /api/chat` (or the mock). Maps failures to `ChatApiError`. |
+| `src/lib/api/chat-mock-client.ts` | Offline simulation (latency, answers, sources, error states) selected through that switch. |
+| `src/lib/api/errors.ts` | `ChatApiError` and the error-code guard shared by every transport. |
+| `src/lib/i18n/chat-copy.ts` | All Greek/English UI strings: labels, placeholders, category names, starter prompts, error titles and messages. |
+| `src/lib/chat-utils.ts` | Pure helpers: `validateOutgoingMessage`, `countCodePoints`, `formatSimilarity`, `formatTimestamp`, `createMessageId`, `resolveCategoryLabel`, `getCategoryOptions`. |
+| `src/lib/chat-message-mappers.ts` | Maps a `ChatResponseDto` or a thrown error to `ChatUiMessage` / `ChatUiError` with localized copy. |
 | `src/types/chat.ts` | Shared API contract: `ChatRequestDto`, `ChatResponseDto`, `SourceCitation`, `SupportedLocale`, `SupportCategory`, `ChatErrorCode`. |
 | `src/types/chat-ui.ts` | UI-only types plus the `ChatHandler` interface every backend adapter implements. |
 
 ### Swapping the backend adapter
 
-Both adapters implement the same interface, so the UI is unchanged either way:
+The transport sits behind the `ChatHandler` interface, so an alternative
+implementation (a stub, a different backend, a proxy) can be dropped in without
+touching any component:
 
 ```ts
 // src/types/chat-ui.ts
@@ -280,11 +338,11 @@ export interface ChatHandler {
 }
 ```
 
-In `src/app/page.tsx`:
+The only place that picks one is the switch in `src/lib/api/chat-client.ts`:
 
 ```ts
-const chatHandler = createChatApiHandler();  // live: POST /api/chat
-// const chatHandler = createMockChatHandler();  // offline UI-only mode
+// TODO: Wire to POST /api/chat
+const TRANSPORT: ChatTransport = "live"; // "live" = POST /api/chat, "mock" = offline UI
 ```
 
 ### UX notes
